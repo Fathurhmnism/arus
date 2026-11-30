@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 const KEY = 'arus.v2';
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const $ = s => document.querySelector(s);
 const nf = new Intl.NumberFormat('en-US');
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -27,6 +27,15 @@ function k(n) { const a = Math.abs(n), s = n < 0 ? '−' : '';
   return s + 'Rp' + Math.round(a); }
 const parseAmt = s => { const n = parseInt(String(s).replace(/\D/g, ''), 10); return isNaN(n) ? 0 : n; };
 const monthLabel = m => MONTHS[+m.slice(5) - 1] + ' ' + m.slice(0, 4);
+/* bulan budget bisa mulai di tanggal tertentu (mis. tanggal gajian). Kunci periode = 'YYYY-MM' bulan tempat periode dimulai. */
+const cycleDay = () => Math.min(28, Math.max(1, +(S && S.cycleDay) || 1));
+const periodOf = s => { const cd = cycleDay(); return +s.slice(8, 10) >= cd ? s.slice(0, 7) : addMonth(s.slice(0, 7), -1); };
+const periodStart = m => new Date(+m.slice(0, 4), +m.slice(5) - 1, cycleDay());
+function periodLabel(m) {
+  const cd = cycleDay(); if (cd === 1) return monthLabel(m);
+  const a = periodStart(m), b = new Date(a.getFullYear(), a.getMonth() + 1, cd - 1);
+  return `${cd} ${MON[a.getMonth()]} – ${b.getDate()} ${MON[b.getMonth()]}${b.getFullYear() !== new Date().getFullYear() ? ' ' + b.getFullYear() : ''}`;
+}
 function addMonth(m, d) { let y = +m.slice(0, 4), mo = +m.slice(5) + d; while (mo > 12) { mo -= 12; y++; } while (mo < 1) { mo += 12; y--; } return y + '-' + pad(mo); }
 function dateLabel(s) { if (s === today()) return 'Today'; const y = new Date(); y.setDate(y.getDate() - 1); if (s === dstr(y)) return 'Yesterday';
   const p = s.split('-').map(Number), d = new Date(p[0], p[1] - 1, p[2]); return DAYS[d.getDay()].slice(0, 3) + ', ' + MON[p[1] - 1] + ' ' + p[2]; }
@@ -106,11 +115,12 @@ function accountValue(a) {
 }
 function wealth() { return S.accounts.reduce((s, a) => s + accountValue(a), 0); }
 function spent(filterFn) { let s = 0; for (const t of S.transactions) if (t.type === 'expense' && !t.debt && filterFn(t)) s += t.amount; return s; }
-function monthTotals(m) { let inc = 0, exp = 0; for (const t of S.transactions) { if (monthOf(t.date) !== m || t.debt) continue; if (t.type === 'income') inc += t.amount; if (t.type === 'expense') exp += t.amount; } return { inc, exp }; }
+function monthTotals(m) { let inc = 0, exp = 0; for (const t of S.transactions) { if (periodOf(t.date) !== m || t.debt) continue; if (t.type === 'income') inc += t.amount; if (t.type === 'expense') exp += t.amount; } return { inc, exp }; }
 function daily() {
-  const td = today(), m = monthOf(td), now = new Date();
-  const dim = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate(), left = dim - now.getDate() + 1;
-  const before = spent(t => monthOf(t.date) === m && t.date < td), todaySpent = spent(t => t.date === td), month = before + todaySpent;
+  const td = today(), m = periodOf(td), now = new Date();
+  const ps = periodStart(m), next = new Date(ps.getFullYear(), ps.getMonth() + 1, ps.getDate()), t0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const left = Math.max(1, Math.round((next - t0) / 864e5));
+  const before = spent(t => periodOf(t.date) === m && t.date < td), todaySpent = spent(t => t.date === td), month = before + todaySpent;
   const jatah = S.budget > 0 ? Math.max(0, (S.budget - before) / left) : 0;
   let mood = 'aman';
   if (S.budget > 0) { if (jatah <= 0) mood = todaySpent > 0 ? 'boncos' : 'hampir'; else { const p = todaySpent / jatah; mood = p > 1 ? 'boncos' : p >= 0.8 ? 'hampir' : 'aman'; } }
@@ -223,7 +233,7 @@ function itemReady(it) {
 }
 
 /* ---------- tampilan ---------- */
-let curMonth = monthOf(today()), filter = 'all', query = '';
+let curMonth = periodOf(today()), filter = 'all', query = '';
 const VIEWS = ['beranda', 'kotak', 'riwayat', 'aset', 'budget', 'pengaturan', 'lainnya', 'akun', 'wishlist', 'debts'];
 const view = () => { const h = location.hash.replace('#', ''); return VIEWS.includes(h) ? h : 'beranda'; };
 function header(title, sub, right, back) {
@@ -378,13 +388,13 @@ function inboxCard(it) {
 }
 
 function vRiwayat() {
-  const max = monthOf(today());
-  const list = sortTx(S.transactions.filter(t => monthOf(t.date) === curMonth && (filter === 'all' || t.type === filter)));
+  const max = periodOf(today());
+  const list = sortTx(S.transactions.filter(t => periodOf(t.date) === curMonth && (filter === 'all' || t.type === filter)));
   const q = norm(query);
   const shown = q ? list.filter(t => norm([t.merchant, t.note, (cat(t.categoryId) || {}).name, (acc(t.accountId) || {}).name].join(' ')).includes(q)) : list;
   const mt = monthTotals(curMonth);
   let h = header('History', 'All transactions', '', true);
-  h += `<div class="monthbar"><button data-act="month" data-d="-1" aria-label="Previous month">‹</button><span>${monthLabel(curMonth)}</span><button data-act="month" data-d="1" aria-label="Next month" ${curMonth >= max ? 'disabled' : ''}>›</button></div>`;
+  h += `<div class="monthbar"><button data-act="month" data-d="-1" aria-label="Previous month">‹</button><span>${periodLabel(curMonth)}</span><button data-act="month" data-d="1" aria-label="Next month" ${curMonth >= max ? 'disabled' : ''}>›</button></div>`;
   h += `<div class="tiles"><div class="tile box" style="box-shadow:none"><span>Income</span><b class="num plus">${k(mt.inc)}</b></div><div class="tile box" style="box-shadow:none"><span>Expense</span><b class="num">${k(mt.exp)}</b></div></div>`;
   h += `<div class="filters">${[['all', 'All'], ['expense', 'Expense'], ['income', 'Income'], ['transfer', 'Transfer']].map(([v, l]) => `<button class="fchip" data-act="filter" data-v="${v}" aria-pressed="${filter === v}">${l}</button>`).join('')}</div>`;
   h += `<div class="form"><input id="q" type="search" placeholder="Search merchant, category, account" value="${esc(query)}" aria-label="Search transactions"></div><div id="rlist">${riwayatList(shown)}</div>`;
@@ -555,11 +565,11 @@ function jarSvg(id, f, w, detail, warn) {
 }
 const catBudgets = () => S.catBudget || {};
 function vBudget() {
-  const d = daily(), m = monthOf(today());
-  const by = {}; S.transactions.forEach(t => { if (t.type === 'expense' && !t.debt && monthOf(t.date) === m) by[t.categoryId] = (by[t.categoryId] || 0) + t.amount; });
+  const d = daily(), m = periodOf(today());
+  const by = {}; S.transactions.forEach(t => { if (t.type === 'expense' && !t.debt && periodOf(t.date) === m) by[t.categoryId] = (by[t.categoryId] || 0) + t.amount; });
   const ids = Object.keys(by).sort((a, b) => by[b] - by[a]), total = ids.reduce((s, i) => s + by[i], 0);
   let avg = 0, n = 0; for (let i = 1; i <= 3; i++) { const e = monthTotals(addMonth(m, -i)).exp; if (e) { avg += e; n++; } }
-  let h = header('Budget', MONTHS[+m.slice(5) - 1] + ' ' + m.slice(0, 4) + ' · ' + d.left + ' day' + (d.left > 1 ? 's' : '') + ' left', `<button class="pill" data-act="budget-edit">Edit</button>`);
+  let h = header('Budget', periodLabel(m) + ' · ' + d.left + ' day' + (d.left > 1 ? 's' : '') + ' left', `<button class="pill" data-act="budget-edit">Edit</button>`);
   if (S.budget > 0) {
     const sisa = S.budget - d.month, f = sisa / S.budget;
     h += `<section class="jar-hero">${jarSvg('jm', f, 170, true, f < 0.15)}
@@ -827,7 +837,7 @@ function render() {
   document.querySelectorAll('nav.tabs a[data-v]').forEach(a => a.dataset.v === navV ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   $('nav.tabs').style.display = v === 'onboarding' ? 'none' : '';
   document.querySelectorAll('[data-amt], #ob-budget').forEach(bindAmt);
-  const q = $('#q'); if (q) q.addEventListener('input', () => { query = q.value; const list = sortTx(S.transactions.filter(t => monthOf(t.date) === curMonth && (filter === 'all' || t.type === filter))); const qq = norm(query);
+  const q = $('#q'); if (q) q.addEventListener('input', () => { query = q.value; const list = sortTx(S.transactions.filter(t => periodOf(t.date) === curMonth && (filter === 'all' || t.type === filter))); const qq = norm(query);
     $('#rlist').innerHTML = riwayatList(qq ? list.filter(t => norm([t.merchant, t.note, (cat(t.categoryId) || {}).name, (acc(t.accountId) || {}).name].join(' ')).includes(qq)) : list); });
   document.querySelectorAll('[data-ib]').forEach(el => el.addEventListener('change', () => { const it = S.inbox.find(x => x.id === el.dataset.id); if (!it) return;
     if (el.dataset.ib === 'acc') it.accountId = el.value || null; if (el.dataset.ib === 'amt') it.p.amount = parseAmt(el.value) || null; save(); render(); }));
@@ -989,7 +999,7 @@ document.addEventListener('click', ev => {
     case 'f-cat': D.categoryId = el.dataset.v; el.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === el))); break;
     case 'tx-save': saveTx(); break;
     case 'tx-del': confirmBox('Delete this transaction?', 'Delete').then(ok => { if (!ok) return; S.transactions = S.transactions.filter(x => x.id !== D.id); closeSheet(); commit(); toast('Deleted.'); }); break;
-    case 'budget-edit': openSheet('Monthly budget', `<div class="form"><div class="amtin"><span>Rp</span><input id="b-amt" inputmode="numeric" data-amt value="${S.budget ? nf.format(S.budget) : ''}" aria-label="Monthly budget"></div><p class="note">Your total spending limit for the month (excluding savings, investments and transfers between accounts).</p><button class="btn pri" data-act="budget-save">Save</button></div>`); break;
+    case 'budget-edit': openSheet('Monthly budget', `<div class="form"><div class="amtin"><span>Rp</span><input id="b-amt" inputmode="numeric" data-amt value="${S.budget ? nf.format(S.budget) : ''}" aria-label="Monthly budget"></div><p class="note">Your total spending limit for the month (excluding savings, investments and transfers between accounts).</p><label for="b-cycle">Budget month starts on<select id="b-cycle">${Array.from({ length: 28 }, (_, i) => i + 1).map(d => `<option value="${d}" ${d === cycleDay() ? 'selected' : ''}>${d === 1 ? '1st (calendar month)' : 'the ' + d + (d === 2 || d === 22 ? 'nd' : d === 3 || d === 23 ? 'rd' : d === 21 ? 'st' : 'th')}</option>`).join('')}</select></label><p class="note">Handy if you're paid mid-month: with the 18th, each budget month runs from the 18th to the 17th.</p><button class="btn pri" data-act="budget-save">Save</button></div>`); break;
     case 'inv-range': invRange = el.dataset.v; render(); break;
     case 'asset-new': assetForm(el.dataset.acc || (invAccs()[0] || {}).id, null); break;
     case 'asset-edit': { const a = acc(el.dataset.acc); const x = a && (a.assets || []).find(y => y.id === id); if (x) assetForm(a.id, x); break; }
@@ -1001,7 +1011,7 @@ document.addEventListener('click', ev => {
       let added = 0; document.querySelectorAll('.cb-new').forEach(r => { const name = r.querySelector('[data-cbn-name]').value.trim(), v = parseAmt(r.querySelector('[data-cbn-amt]').value); if (!name) return;
         let c = S.categories.find(x => x.kind === 'expense' && norm(x.name) === norm(name)); if (!c) { c = { id: uid(), name, kind: 'expense', kw: [norm(name)] }; S.categories.push(c); added++; } if (v > 0) cb[c.id] = v; });
       S.catBudget = cb; closeSheet(); commit(); toast(added ? `${added} new categor${added > 1 ? 'ies' : 'y'} added. Jars updated.` : 'Category jars updated.'); break; }
-    case 'budget-save': S.budget = parseAmt($('#b-amt').value); closeSheet(); commit(); toast('Budget saved. Jars and daily allowance updated.'); break;
+    case 'budget-save': S.budget = parseAmt($('#b-amt').value); { const cd = +($('#b-cycle') || {}).value || 1; if (cd !== cycleDay()) { S.cycleDay = cd; curMonth = periodOf(today()); } } closeSheet(); commit(); toast('Budget saved. Jars and daily allowance updated.'); break;
     case 'acc-edit': accForm(acc(id)); break;
     case 'acc-new': accForm(null); break;
     case 'acc-save': accSave(id); break;
@@ -1068,6 +1078,7 @@ function fetchRate(force) {
 window.addEventListener('hashchange', e => { selCard = null; try { const o = new URL(e.oldURL).hash.replace('#', ''); if (VIEWS.includes(o)) prevView = o; } catch (x) {} if (importFromHash()) { render(); return; } closeSheet(); render(); window.scrollTo(0, 0); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 S = load();
+curMonth = periodOf(today());
 migrateAssets();
 migrateLang();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
