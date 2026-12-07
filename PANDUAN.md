@@ -72,6 +72,14 @@ Kalau langkah 3 gagal (file tidak terbentuk, atau isi judul/pesan kosong), berar
 - Sesekali perbarui nilai **Stockbit** dan **Binance** di menu **Aset**.
 - Setiap 2 minggu: **Pengaturan → Simpan backup**, lalu simpan ke app File di iPhone.
 
+## 6. Shopping List (v2.3)
+
+- Buka dari beranda: ikon **Shopping** di baris Features.
+- **Paste from Notes**: tempel isi catatan belanjamu. Baris bertanda ✅ dilewati, 😅 jadi status "Comparing", angka seperti 176.000 jadi harga, dan kata setelahnya (tiktok, watson, shopee) jadi nama toko.
+- Satu barang bisa punya beberapa toko dan harga. Yang termurah ditandai "Lowest so far".
+- Lingkaran di kiri barang = **Mark as bought**: pilih toko (harga terisi otomatis), ubah kalau pakai voucher, pilih akun, lalu **Log expense**. Pengeluaran langsung masuk History dan toples kategori.
+- Tab **Bought** → **Buy again** untuk barang rutin. Barang besar bisa **Move to Wishlist**.
+
 ## Privasi
 
 - Semua data keuangan hanya tersimpan di Safari iPhone-mu dan di file kotak masuk di iPhone. Kode aplikasi ada di GitHub, tapi datamu tidak pernah dikirim ke sana.

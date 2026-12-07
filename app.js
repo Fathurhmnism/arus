@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 const KEY = 'arus.v2';
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const $ = s => document.querySelector(s);
 const nf = new Intl.NumberFormat('en-US');
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -234,7 +234,7 @@ function itemReady(it) {
 
 /* ---------- tampilan ---------- */
 let curMonth = periodOf(today()), filter = 'all', query = '';
-const VIEWS = ['beranda', 'kotak', 'riwayat', 'aset', 'budget', 'pengaturan', 'lainnya', 'akun', 'wishlist', 'debts'];
+const VIEWS = ['beranda', 'kotak', 'riwayat', 'aset', 'budget', 'pengaturan', 'lainnya', 'akun', 'wishlist', 'debts', 'shopping'];
 const view = () => { const h = location.hash.replace('#', ''); return VIEWS.includes(h) ? h : 'beranda'; };
 function header(title, sub, right, back) {
   return (back ? `<button class="back" data-act="back" aria-label="Back"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>Back</span></button>` : '')
@@ -651,12 +651,13 @@ function dueText(d) { if (!d.due || !debtLeft(d)) return ''; const n = daysTo(d.
 const dueSoon = () => DEBTS().filter(d => debtLeft(d) > 0 && d.due && daysTo(d.due) <= 3).sort((a, b) => a.due.localeCompare(b.due));
 const ICON = {
   wish: '<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z"/>',
-  debt: '<path d="M4 7h11l-3-3M20 17H9l3 3"/>'
+  debt: '<path d="M4 7h11l-3-3M20 17H9l3 3"/>',
+  cart: '<path d="M3 4h2l2.2 11h10.6L20 7H6.2"/><circle cx="9" cy="19.5" r="1.3"/><circle cx="17" cy="19.5" r="1.3"/>'
 };
 const ic24 = p => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p}</svg>`;
 function featuresHome() {
   const dot = dueSoon().length > 0;
-  const tiles = [['wishlist', ICON.wish, 'Wishlist', false], ['debts', ICON.debt, 'Debts', dot]];
+  const tiles = [['wishlist', ICON.wish, 'Wishlist', false], ['shopping', ICON.cart, 'Shopping', false], ['debts', ICON.debt, 'Debts', dot]];
   return `<div class="feat" aria-label="Features">${tiles.map(([to, i, t, d]) => `<button class="ft" data-act="go" data-to="${to}"><span class="fi">${ic24(i)}${d ? '<i class="dot" aria-label="due soon"></i>' : ''}</span><span class="fl">${t}</span></button>`).join('')}</div>`;
 }
 /* wishlist */
@@ -716,6 +717,122 @@ function wlPasteSheet() {
   const ta = $('#wl-paste-txt'), prev = () => { const items = parseWishLines(ta.value), ok = items.filter(x => x.name && x.price);
     $('#wl-paste-prev').innerHTML = items.length ? `<div class="box list">${items.map(x => `<div class="row"><span class="m"><b>${esc(x.name || x.line)}</b>${x.warn ? `<span style="color:var(--bad)">${esc(x.warn)}</span>` : ''}</span><span class="v num">${x.price ? rp(x.price) : '—'}</span></div>`).join('')}</div><p class="note num">${ok.length} item${ok.length === 1 ? '' : 's'} · ${rp(ok.reduce((s2, x) => s2 + x.price, 0))}</p>` : '';
     const btn = $('#sheet [data-act=wl-paste-save]'); btn.disabled = !ok.length; btn.textContent = ok.length ? `Add ${ok.length} to wishlist` : 'Add to wishlist'; };
+  ta.addEventListener('input', prev);
+}
+
+/* ---------- v2.3: Shopping List ---------- */
+const SHOP = () => (S.shopping = S.shopping || []);
+const shopActive = () => SHOP().filter(x => !x.bought);
+const priced = x => (x.options || []).filter(o => o.price > 0);
+const shopMin = x => { const p = priced(x); return p.length ? Math.min(...p.map(o => o.price)) : 0; };
+const isComparing = x => !x.bought && (x.compare || (x.options || []).length > 1);
+const shopCatDefault = () => (S.categories.find(c => c.kind === 'expense' && /shopping|belanja/i.test(c.name)) || S.categories.find(c => c.kind === 'expense') || {}).id;
+const BIG_BUY = 1000000;
+let shopTab = 'buy';
+function catLeftNow(cid) {
+  const b = catBudgets()[cid]; if (!(b > 0)) return null;
+  const m = periodOf(today()); let spent = 0;
+  S.transactions.forEach(t => { if (t.type === 'expense' && !t.debt && t.categoryId === cid && periodOf(t.date) === m) spent += t.amount; });
+  return b - spent;
+}
+function shopSub(x) {
+  const st = (x.options || []).map(o => o.store).filter(Boolean);
+  if (isComparing(x)) return { t: 'Comparing' + (st.length > 1 ? ' · ' + st.join(' vs ') : st.length ? ' · ' + st[0] + ', add more stores' : ' · add stores'), gold: true };
+  if (shopMin(x) >= BIG_BUY) return { t: (st[0] ? st[0] + ' · ' : '') + 'Big buy · Move to Wishlist?', gold: true };
+  return { t: st.join(', '), gold: false };
+}
+function shopRow(x) {
+  const s = shopSub(x), mn = shopMin(x), many = priced(x).length > 1;
+  return `<div class="sh-row"><button class="sh-chk" data-act="shop-buy" data-id="${x.id}" aria-label="Mark ${esc(x.name)} as bought"></button>
+    <button class="sh-body" data-act="shop-open" data-id="${x.id}"><span class="m"><b>${esc(x.name)}</b>${s.t ? `<span${s.gold ? ' class="gold"' : ''}>${esc(s.t)}</span>` : ''}</span><span class="v num${mn ? '' : ' dim'}">${mn ? (many ? `<small>from</small>${k(mn)}` : k(mn)) : 'Add price'}</span></button></div>`;
+}
+function vShopping() {
+  const act = shopActive().slice().sort((a, b) => (a.order || 0) - (b.order || 0));
+  const bought = SHOP().filter(x => x.bought).sort((a, b) => (b.bought.date + b.bought.time).localeCompare(a.bought.date + a.bought.time));
+  const comp = act.filter(isComparing), est = act.reduce((s, x) => s + shopMin(x), 0), nPriced = act.filter(x => shopMin(x)).length;
+  const plus = `<button class="pill iconbtn" data-act="shop-new" aria-label="Add item">${ic24('<path d="M12 5v14M5 12h14"/>')}</button>`;
+  let h = header('Shopping List', act.length ? `${act.length} to buy` : 'Things you need to buy', plus, true);
+  if (act.length) h += `<section class="sh-head box"><div><span class="note">Still to buy · estimated</span><span class="big2 num">${rp(est)}</span><span class="note">${nPriced} of ${act.length} item${act.length > 1 ? 's' : ''} priced</span></div>${comp.length ? `<span class="sh-badge">${comp.length} comparing</span>` : ''}</section>`;
+  h += `<div class="seg">${[['buy', 'To buy'], ['compare', 'Comparing'], ['bought', 'Bought']].map(([v, l]) => `<button data-act="shop-tab" data-v="${v}" aria-pressed="${shopTab === v}">${l}</button>`).join('')}</div>`;
+  if (shopTab === 'bought') {
+    h += bought.length ? `<div class="box list">${bought.slice(0, 30).map(x => `<div class="row sh-done"><button class="sh-body" data-act="shop-open" data-id="${x.id}"><span class="m"><b>${esc(x.name)}</b><span>${esc(dateLabel(x.bought.date))}${x.bought.store ? ' · ' + esc(x.bought.store) : ''} · ${k(x.bought.amount)}</span></span></button><button class="btn sm" data-act="shop-again" data-id="${x.id}">Buy again</button></div>`).join('')}</div>`
+      : `<div class="box empty">Nothing bought from the list yet.</div>`;
+  } else {
+    const list = shopTab === 'compare' ? comp : act;
+    if (!list.length) h += `<div class="box empty">${shopTab === 'compare' ? 'Not comparing anything right now.' : 'Your list is empty. Tap <b>+</b> or paste it from Notes.'}</div>`;
+    const groups = {}; list.forEach(x => { const g = cat(x.categoryId) ? x.categoryId : ''; (groups[g] = groups[g] || []).push(x); });
+    Object.keys(groups).sort((a, b) => ((cat(a) || {}).name || '~').localeCompare((cat(b) || {}).name || '~')).forEach(g => {
+      const items = groups[g], left = g ? catLeftNow(g) : null, need = items.reduce((s, x) => s + shopMin(x), 0);
+      const info = left === null ? 'No budget set' : need > left ? `<span style="color:var(--bad)">${k(need)} planned · ${left < 0 ? k(-left) + ' over' : k(left) + ' left'}</span>` : `${k(left)} left in jar`;
+      h += `<div class="sec"><h2 class="sh-cat">${esc(g ? cat(g).name : 'No category')}</h2><span class="note">${info}</span></div><div class="box list sh-list">${items.map(shopRow).join('')}</div>`;
+    });
+  }
+  h += `<button class="btn sm" data-act="shop-paste" style="align-self:flex-start">Paste from Notes</button>`;
+  h += `<p class="note">Ticking an item records it as spending in its category, so it counts toward that jar.</p>`;
+  return h;
+}
+function shopSheet(x) {
+  if (x.bought) return openSheet(x.name, `<div class="form"><p class="note">Bought ${esc(dateLabel(x.bought.date))}${x.bought.store ? ' at ' + esc(x.bought.store) : ''} for <b class="num" style="color:var(--ink)">${rp(x.bought.amount)}</b>${acc(x.bought.accountId) ? ' from ' + esc(acc(x.bought.accountId).name) : ''}. The purchase is in your History.</p>
+    <div class="btnrow"><button class="btn danger" data-act="shop-del" data-id="${x.id}">Remove from list</button><button class="btn pri" style="flex:1" data-act="shop-again" data-id="${x.id}">Buy again</button></div></div>`);
+  const mn = shopMin(x), p = priced(x).length, left = cat(x.categoryId) ? catLeftNow(x.categoryId) : null;
+  const opts = (x.options || []).map(o => `<div class="sh-opt${p > 1 && o.price === mn ? ' best' : ''}"><div><b>${esc(o.store || 'Store')}</b>${o.link ? `<a href="${esc(/^https?:\/\//i.test(o.link) ? o.link : 'https://' + o.link)}" target="_blank" rel="noopener">Open product link</a>` : ''}</div><div class="r">${o.price ? `<span class="num">${rp(o.price)}</span>${p > 1 && o.price === mn ? '<small>Lowest so far</small>' : ''}` : `<button class="btn sm" data-act="shop-edit" data-id="${x.id}">Add price</button>`}</div></div>`).join('');
+  openSheet(x.name, `<div class="form">
+    ${isComparing(x) ? '<span class="sh-badge" style="align-self:flex-start">Comparing</span>' : ''}
+    <div class="lab">Where to buy</div>${opts || '<p class="note">No store yet. Add one so Penny can fill in the price when you buy.</p>'}
+    <button class="btn sm" data-act="shop-edit" data-id="${x.id}" style="align-self:flex-start">${(x.options || []).length ? 'Edit item & stores' : '+ Add a store'}</button>
+    <div class="box pad sh-facts"><div><span>Category</span><span>${esc((cat(x.categoryId) || {}).name || 'None')}</span></div><div><span>Budget left</span><span>${left === null ? 'No budget set' : rp(left)}</span></div><div><span>Last bought</span><span>${esc(x.lastBought ? dateLabel(x.lastBought) : 'Never')}</span></div></div>
+    <button class="btn pri" data-act="shop-buy" data-id="${x.id}">Mark as bought</button>
+    <div class="btnrow"><button class="btn danger" data-act="shop-del" data-id="${x.id}">Delete</button><button class="btn" style="flex:1" data-act="shop-towish" data-id="${x.id}">Move to Wishlist</button></div></div>`);
+}
+const SHOP_OPT_ROW = (o, i) => `<div class="sh-optin"><div class="row2"><label>Store<input data-so-store maxlength="30" value="${esc(o.store || '')}" placeholder="e.g. Watsons"></label><label>Price<input data-so-price inputmode="numeric" data-amt value="${o.price ? nf.format(o.price) : ''}" placeholder="0"></label></div><label>Product link (optional)<input data-so-link type="url" maxlength="300" value="${esc(o.link || '')}" placeholder="https://"></label><input type="hidden" data-so-id value="${esc(o.id || '')}"></div>`;
+function shopForm(x) {
+  const isNew = !x; x = x || { name: '', categoryId: shopCatDefault(), options: [{}], compare: false };
+  const opts = (x.options && x.options.length ? x.options : [{}]);
+  openSheet(isNew ? 'New item' : 'Edit item', `<div class="form">
+    <label for="sh-name">Item<input id="sh-name" maxlength="40" value="${esc(x.name)}" placeholder="e.g. Sunscreen"></label>
+    <div class="lab">Category</div><div class="cats" id="sh-cat">${S.categories.filter(c => c.kind === 'expense').map(c => `<button data-act="pick" data-v="${c.id}" aria-pressed="${x.categoryId === c.id}">${esc(c.name)}</button>`).join('')}</div>
+    <label for="sh-newcat">Or a new category<input id="sh-newcat" maxlength="28" placeholder="e.g. Personal care"></label>
+    <div class="lab">Stores & prices</div><div id="sh-opts">${opts.map(SHOP_OPT_ROW).join('')}</div>
+    <button class="btn sm" data-act="shop-addopt" style="align-self:flex-start">+ Another store</button>
+    <label class="sh-toggle"><input type="checkbox" id="sh-compare" ${x.compare ? 'checked' : ''}> Still comparing stores</label>
+    <p class="err" id="sh-err"></p>
+    <button class="btn pri" data-act="shop-save" data-id="${x.id || ''}">Save</button></div>`);
+}
+function shopBuySheet(x) {
+  const opts = (x.options || []).filter(o => o.store || o.price), best = opts.filter(o => o.price > 0).sort((a, b) => a.price - b.price)[0] || opts[0];
+  openSheet('Mark as bought', `<div class="form" data-shop="${x.id}">
+    <p class="note" style="font-family:var(--serif);font-size:24px;color:var(--ink)">${esc(x.name)}</p>
+    ${opts.length ? `<div class="lab">Bought at</div><div class="accs" id="sb-store">${opts.map(o => `<button data-act="sb-store" data-v="${o.id}" data-price="${o.price || 0}" aria-pressed="${o === best}">${esc(o.store || 'Store')}</button>`).join('')}<button data-act="sb-store" data-v="" data-price="0" aria-pressed="false">Other</button></div>`
+      : `<label for="sb-other">Bought at (optional)<input id="sb-other" maxlength="30" placeholder="e.g. Watsons"></label>`}
+    <label for="sb-amt">Final price paid<div class="amtin"><span>Rp</span><input id="sb-amt" inputmode="numeric" data-amt placeholder="0" value="${best && best.price ? nf.format(best.price) : ''}"></div></label>
+    <p class="note">Filled from the store you picked. Change it if you paid less with a voucher.</p>
+    <div class="lab">Paid from</div><div class="accs" id="sb-acc">${live().filter(a => a.kind !== 'investasi').map(a => `<button data-act="pick" data-v="${a.id}" aria-pressed="${a.id === (acc(S.lastAccount) ? S.lastAccount : (live()[0] || {}).id)}">${esc(a.name)}</button>`).join('')}</div>
+    <div class="box pad sh-facts"><div><span>Category</span><span>${esc((cat(x.categoryId) || {}).name || 'None')}</span></div><div><span>Date</span><span>Today</span></div></div>
+    <p class="err" id="sb-err"></p>
+    <button class="btn pri" data-act="shop-log" data-id="${x.id}">Log expense</button></div>`);
+}
+
+/* tempel dari Notes: satu barang per baris, mis. "sabun muka cetaphil😅  176.000 tiktok" */
+function parseShopLines(txt) {
+  return String(txt || '').split(/\n+/).map(l => l.trim()).filter(Boolean).map(line => {
+    const done = /✅|✔|☑/.test(line), compare = /😅/.test(line);
+    let s = line.replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]/gu, ' ').replace(/\s+/g, ' ').trim();
+    let price = 0, store = '', name = s;
+    const m = s.match(/^(.*?)[\s:=\-–—]*(?:rp\.?\s*)?(\d{1,3}(?:[.,]\d{3})+|\d{4,})(?:\s+(.*))?$/i);
+    if (m) { name = m[1].trim(); price = parseInt(m[2].replace(/\D/g, ''), 10) || 0; store = (m[3] || '').trim(); }
+    name = name.replace(/[\s:=\-–—]+$/, '');
+    if (!price) { const w = name.match(/^(.*\S)\s+(?:di\s+)?(watsons?|shopee|tiktok(?:\s*shop)?|tokopedia|lazada|guardian|indomaret|alfamart|blibli|ikea|uniqlo|zara|h&m|ace)$/i); if (w) { name = w[1].replace(/\s+di$/i, ''); store = w[2]; } }
+    const nice = v => v ? v.replace(/^watson$/i, 'Watsons').replace(/^tiktok$/i, 'TikTok Shop').replace(/^shopee$/i, 'Shopee').replace(/^tokopedia$/i, 'Tokopedia').replace(/^./, c => c.toUpperCase()) : '';
+    return { line, name: name ? name.charAt(0).toUpperCase() + name.slice(1) : '', price, store: nice(store), done, compare };
+  });
+}
+function shopPasteSheet() {
+  openSheet('Paste from Notes', `<div class="form"><label for="sp-txt">Paste your list. One item per line; a price and store are optional, like "Cetaphil face wash 176.000 TikTok". Lines ticked ✅ are skipped, and 😅 marks an item you're still comparing.<textarea id="sp-txt" placeholder="sunscreen&#10;sabun muka cetaphil 176.000 tiktok"></textarea></label>
+    <div class="lab">Category for these items</div><div class="cats" id="sp-cat">${S.categories.filter(c => c.kind === 'expense').map(c => `<button data-act="pick" data-v="${c.id}" aria-pressed="${c.id === shopCatDefault()}">${esc(c.name)}</button>`).join('')}</div>
+    <div id="sp-prev"></div><button class="btn pri" data-act="shop-paste-save" disabled>Add to list</button></div>`);
+  const ta = $('#sp-txt'), prev = () => { const items = parseShopLines(ta.value), ok = items.filter(x => x.name && !x.done);
+    $('#sp-prev').innerHTML = items.length ? `<div class="box list">${items.map(x => `<div class="row"><span class="m"><b style="${x.done ? 'color:var(--muted);text-decoration:line-through' : ''}">${esc(x.name || x.line)}</b><span>${x.done ? 'Already bought · skipped' : [x.store, x.compare ? 'Comparing' : ''].filter(Boolean).join(' · ') || '&nbsp;'}</span></span><span class="v num">${x.price ? rp(x.price) : '—'}</span></div>`).join('')}</div>` : '';
+    const btn = $('#sheet [data-act=shop-paste-save]'); btn.disabled = !ok.length; btn.textContent = ok.length ? `Add ${ok.length} to list` : 'Add to list'; };
   ta.addEventListener('input', prev);
 }
 
@@ -830,10 +947,10 @@ function debtTx(d, amount, accountId, dirIn, date) {
 
 function render() {
   const v = S.setupDone ? view() : 'onboarding';
-  const fn = { onboarding: vOnboarding, beranda: vBeranda, kotak: vKotak, riwayat: vRiwayat, aset: vAset, budget: vBudget, pengaturan: vPengaturan, lainnya: vLainnya, akun: vAkun, wishlist: vWishlist, debts: vDebts }[v];
+  const fn = { onboarding: vOnboarding, beranda: vBeranda, kotak: vKotak, riwayat: vRiwayat, aset: vAset, budget: vBudget, pengaturan: vPengaturan, lainnya: vLainnya, akun: vAkun, wishlist: vWishlist, debts: vDebts, shopping: vShopping }[v];
   $('#main').innerHTML = fn();
   if (v === 'beranda') layoutWallet(false);
-  const navV = ['kotak', 'riwayat', 'pengaturan', 'akun'].includes(v) ? 'lainnya' : ['wishlist', 'debts'].includes(v) ? 'beranda' : v;
+  const navV = ['kotak', 'riwayat', 'pengaturan', 'akun'].includes(v) ? 'lainnya' : ['wishlist', 'debts', 'shopping'].includes(v) ? 'beranda' : v;
   document.querySelectorAll('nav.tabs a[data-v]').forEach(a => a.dataset.v === navV ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
   $('nav.tabs').style.display = v === 'onboarding' ? 'none' : '';
   document.querySelectorAll('[data-amt], #ob-budget').forEach(bindAmt);
@@ -951,6 +1068,44 @@ document.addEventListener('click', ev => {
       S.transactions.push(t); x.bought = { date: today(), amount: amt, accountId: accId, txId: t.id }; x.saved = 0;
       closeSheet(); commit(); toast(`Enjoy your ${x.name}. Recorded as ${k(amt)} spending.`); break; }
     case 'wl-del': confirmBox('Remove this item from your wishlist?', 'Remove').then(ok => { if (!ok) return; S.wishlist = WL().filter(x => x.id !== id); closeSheet(); commit(); }); break;
+    /* shopping list */
+    case 'shop-tab': shopTab = el.dataset.v; render(); break;
+    case 'shop-new': shopForm(null); break;
+    case 'shop-open': { const x = SHOP().find(y => y.id === id); if (x) shopSheet(x); break; }
+    case 'shop-edit': shopForm(SHOP().find(y => y.id === id)); break;
+    case 'shop-addopt': { const w = document.createElement('div'); w.innerHTML = SHOP_OPT_ROW({}, 0); const r = w.firstElementChild; $('#sh-opts').appendChild(r); r.querySelectorAll('[data-amt]').forEach(bindAmt); r.querySelector('input').focus(); break; }
+    case 'shop-save': { const name = $('#sh-name').value.trim(); if (!name) { $('#sh-err').textContent = 'Please name the item.'; break; }
+      let cid = picked('sh-cat'); const nc = $('#sh-newcat').value.trim();
+      if (nc) { let c = S.categories.find(y => y.kind === 'expense' && norm(y.name) === norm(nc)); if (!c) { c = { id: uid(), name: nc, kind: 'expense', kw: [norm(nc)] }; S.categories.push(c); } cid = c.id; }
+      const options = [...document.querySelectorAll('#sh-opts .sh-optin')].map(r => ({ id: r.querySelector('[data-so-id]').value || uid(), store: r.querySelector('[data-so-store]').value.trim(), price: parseAmt(r.querySelector('[data-so-price]').value), link: r.querySelector('[data-so-link]').value.trim() })).filter(o => o.store || o.price || o.link);
+      const data = { name, categoryId: cid || shopCatDefault(), options, compare: $('#sh-compare').checked };
+      if (id) Object.assign(SHOP().find(y => y.id === id), data); else SHOP().push(Object.assign({ id: uid(), created: Date.now(), order: SHOP().length }, data));
+      closeSheet(); commit(); toast(id ? 'Item updated.' : 'Added to your list.'); break; }
+    case 'shop-buy': { const x = SHOP().find(y => y.id === id); if (x) shopBuySheet(x); break; }
+    case 'sb-store': el.parentNode.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b === el))); if (+el.dataset.price) $('#sb-amt').value = nf.format(+el.dataset.price); break;
+    case 'shop-log': { const x = SHOP().find(y => y.id === id); if (!x) break; const amt = parseAmt($('#sb-amt').value), accId = picked('sb-acc');
+      if (!amt) { $('#sb-err').textContent = 'Please enter the price paid.'; break; } if (!acc(accId)) { $('#sb-err').textContent = 'Please choose an account.'; break; }
+      const oid = $('#sb-store') ? picked('sb-store') : '', opt = (x.options || []).find(o => o.id === oid), store = opt ? opt.store : (($('#sb-other') || {}).value || '').trim();
+      const cid = cat(x.categoryId) ? x.categoryId : shopCatDefault(), now = new Date();
+      const t = { id: uid(), date: today(), time: tstr(now), type: 'expense', amount: amt, accountId: accId, categoryId: cid, merchant: x.name, note: store ? 'Shopping List · ' + store : 'Shopping List', source: 'shopping', created: Date.now() };
+      S.transactions.push(t); S.lastAccount = accId;
+      if (opt) opt.price = amt;
+      x.bought = { date: today(), time: tstr(now), amount: amt, accountId: accId, store, txId: t.id }; x.compare = false;
+      closeSheet(); commit(); toast(`${x.name} ticked off. ${k(amt)} recorded${cat(cid) ? ' in ' + cat(cid).name : ''}.`); break; }
+    case 'shop-again': { const x = SHOP().find(y => y.id === id); if (!x) break;
+      const opts = (x.options || []).map(o => Object.assign({}, o, { id: uid() }));
+      if (x.bought.store && !opts.some(o => norm(o.store) === norm(x.bought.store))) opts.push({ id: uid(), store: x.bought.store, price: x.bought.amount, link: '' });
+      SHOP().push({ id: uid(), name: x.name, categoryId: x.categoryId, options: opts, compare: false, lastBought: x.bought.date, created: Date.now(), order: SHOP().length });
+      shopTab = 'buy'; closeSheet(); commit(); toast(`${x.name} is back on your list.`); break; }
+    case 'shop-towish': { const x = SHOP().find(y => y.id === id); if (!x) break; const best = priced(x).sort((a, b) => a.price - b.price)[0] || (x.options || [])[0] || {};
+      const w = { id: uid(), name: x.name, price: shopMin(x), saved: 0, link: best.link || '', note: (x.options || []).map(o => o.store).filter(Boolean).join(', '), created: Date.now(), order: WL().length };
+      WL().push(w); S.shopping = SHOP().filter(y => y.id !== id); closeSheet(); commit(); location.hash = '#wishlist';
+      if (!w.price) setTimeout(() => wlForm(w), 50); toast(w.price ? `${x.name} moved to your wishlist.` : `${x.name} moved. Add its price to start saving.`); break; }
+    case 'shop-del': confirmBox('Remove this item from your list? Any purchase already recorded stays in History.', 'Remove').then(ok => { if (!ok) return; S.shopping = SHOP().filter(y => y.id !== id); closeSheet(); commit(); }); break;
+    case 'shop-paste': shopPasteSheet(); break;
+    case 'shop-paste-save': { const items = parseShopLines($('#sp-txt').value).filter(x => x.name && !x.done), cid = picked('sp-cat') || shopCatDefault(); let n = SHOP().length;
+      items.forEach(x => SHOP().push({ id: uid(), name: x.name, categoryId: cid, options: x.store || x.price ? [{ id: uid(), store: x.store, price: x.price, link: '' }] : [], compare: x.compare, created: Date.now(), order: n++ }));
+      shopTab = 'buy'; closeSheet(); commit(); toast(`${items.length} item${items.length === 1 ? '' : 's'} added to your list.`); break; }
     /* debts */
     case 'debt-tab': debtTab = el.dataset.v; render(); break;
     case 'debt-new': debtForm(null); break;
@@ -982,7 +1137,7 @@ document.addEventListener('click', ev => {
     case 'debt-del': confirmBox('Delete this debt? Payments recorded in your accounts stay in History.', 'Delete').then(ok => { if (!ok) return; S.debts = DEBTS().filter(x => x.id !== id);  closeSheet(); commit(); }); break;
     case 'order': orderSheet(el.dataset.kind); break;
     case 'move': moveAcc(id, +el.dataset.dir); break;
-    case 'back': location.hash = '#' + (prevView && prevView !== view() ? prevView : ['wishlist', 'debts'].includes(view()) ? 'beranda' : 'lainnya'); break;
+    case 'back': location.hash = '#' + (prevView && prevView !== view() ? prevView : ['wishlist', 'debts', 'shopping'].includes(view()) ? 'beranda' : 'lainnya'); break;
     case 'card': selCard = selCard === id ? null : id; layoutWallet(true); if (selCard) window.scrollTo({ top: 0, behavior: 'smooth' }); break;
     case 'ob-done': {
       S.name = ($('#ob-name').value.trim() || 'there'); S.budget = parseAmt($('#ob-budget').value);
