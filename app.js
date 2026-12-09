@@ -109,6 +109,8 @@ function mergeExternal() {
   const inBase = new Set((base.transactions || []).map(t => t.id)), mine = new Set(S.transactions.map(t => t.id));
   for (const t of ext.transactions) if (!inBase.has(t.id) && !mine.has(t.id)) S.transactions.push(t);
   if (ext.merchantMap) for (const k in ext.merchantMap) if (!(k in S.merchantMap)) S.merchantMap[k] = ext.merchantMap[k];
+  // item Inbox yang sudah diselesaikan di roundapp jangan muncul lagi
+  if (Array.isArray(ext.inbox)) { const now = new Set(ext.inbox.map(x => x.id)), was = new Set((base.inbox || []).map(x => x.id)); S.inbox = S.inbox.filter(x => !(was.has(x.id) && !now.has(x.id))); }
 }
 function save() { mergeExternal(); try { const raw = JSON.stringify(S); localStorage.setItem(KEY, raw); lastRaw = raw; storageOK = true; } catch (e) { storageOK = false; toast('Could not save. Is your phone storage full?'); } }
 /* Saat Penny dibuka lagi (tab kembali aktif), baca ulang data supaya catatan dari roundapp langsung terlihat. */
