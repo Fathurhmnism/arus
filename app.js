@@ -3,7 +3,10 @@
 (function () {
 'use strict';
 const KEY = 'arus.v2';
-const VERSION = '2.4.0';
+const VERSION = '2.5.0';
+/* Mode tersemat: Penny dibuka di dalam roundapp (iframe, alamat sama). */
+const EMBED = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch (e) { return false; } })();
+function toRoundapp() { try { window.parent.postMessage({ type: 'roundapp:back' }, location.origin); } catch (e) { /* abaikan */ } }
 const $ = s => document.querySelector(s);
 const nf = new Intl.NumberFormat('en-US');
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -965,10 +968,12 @@ function debtTx(d, amount, accountId, dirIn, date) {
   S.transactions.push(t); return t.id;
 }
 
+const ROOT_VIEWS = ['onboarding', 'beranda', 'budget', 'aset', 'lainnya'];
+const RA_PILL = `<button class="rapill" data-act="roundapp" aria-label="Back to roundapp"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>roundapp</span></button>`;
 function render() {
   const v = S.setupDone ? view() : 'onboarding';
   const fn = { onboarding: vOnboarding, beranda: vBeranda, kotak: vKotak, riwayat: vRiwayat, aset: vAset, budget: vBudget, pengaturan: vPengaturan, lainnya: vLainnya, akun: vAkun, wishlist: vWishlist, debts: vDebts, shopping: vShopping }[v];
-  $('#main').innerHTML = fn();
+  $('#main').innerHTML = (EMBED && ROOT_VIEWS.includes(v) ? RA_PILL : '') + fn();
   if (v === 'beranda') layoutWallet(false);
   const navV = ['kotak', 'riwayat', 'pengaturan', 'akun'].includes(v) ? 'lainnya' : ['wishlist', 'debts', 'shopping'].includes(v) ? 'beranda' : v;
   document.querySelectorAll('nav.tabs a[data-v]').forEach(a => a.dataset.v === navV ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
@@ -1157,6 +1162,7 @@ document.addEventListener('click', ev => {
     case 'debt-del': confirmBox('Delete this debt? Payments recorded in your accounts stay in History.', 'Delete').then(ok => { if (!ok) return; S.debts = DEBTS().filter(x => x.id !== id);  closeSheet(); commit(); }); break;
     case 'order': orderSheet(el.dataset.kind); break;
     case 'move': moveAcc(id, +el.dataset.dir); break;
+    case 'roundapp': toRoundapp(); break;
     case 'back': location.hash = '#' + (prevView && prevView !== view() ? prevView : ['wishlist', 'debts', 'shopping'].includes(view()) ? 'beranda' : 'lainnya'); break;
     case 'card': selCard = selCard === id ? null : id; layoutWallet(true); if (selCard) window.scrollTo({ top: 0, behavior: 'smooth' }); break;
     case 'ob-done': {
@@ -1263,5 +1269,13 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 importFromHash();
 render();
 fetchRate(false);
+/* roundapp: kelas body + geser dari tepi kiri untuk kembali ke lobi */
+if (EMBED) {
+  document.body.classList.add('embed');
+  let sx = null, sy = 0;
+  document.addEventListener('touchstart', e => { const t = e.touches[0]; sx = (t.clientX < 24 && ROOT_VIEWS.includes(S.setupDone ? view() : 'onboarding') && !$('#sheet').classList.contains('on')) ? t.clientX : null; sy = t.clientY; }, { passive: true });
+  document.addEventListener('touchend', e => { if (sx === null) return; const t = e.changedTouches[0]; if (t.clientX - sx > 70 && Math.abs(t.clientY - sy) < 60) toRoundapp(); sx = null; }, { passive: true });
+}
 window.Arus = { get state() { return S; }, ingest, daily, wealth, accountValue, render };
 })();
+
