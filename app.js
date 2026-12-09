@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 const KEY = 'arus.v2';
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const $ = s => document.querySelector(s);
 const nf = new Intl.NumberFormat('en-US');
 const MONTHS = ['January','February','March','April','May','June','July','August','September','October','November','December'];
@@ -89,12 +89,32 @@ function migrateLang() {
   let ch = false; for (const c of S.categories) if (/^c\d+$/.test(c.id) && OLD_CAT_NAMES[c.name]) { c.name = OLD_CAT_NAMES[c.name]; ch = true; }
   if (ch) save();
 }
+/* v2.4: roundapp (alamat dasar sama) juga bisa menambah transaksi ke data ini.
+   lastRaw = isi penyimpanan terakhir yang Penny baca/tulis. Kalau berbeda saat Penny mau menyimpan,
+   berarti ada tambahan dari luar: transaksi baru dari luar digabung dulu supaya tidak tertimpa. */
+let lastRaw = null;
 function load() {
-  try { const r = localStorage.getItem(KEY); if (r) { const d = JSON.parse(r); if (d && d.accounts && d.transactions) return Object.assign(freshState(), d); } }
+  try { const r = localStorage.getItem(KEY); lastRaw = r; if (r) { const d = JSON.parse(r); if (d && d.accounts && d.transactions) return Object.assign(freshState(), d); } }
   catch (e) { storageOK = false; }
   return freshState();
 }
-function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); storageOK = true; } catch (e) { storageOK = false; toast('Could not save. Is your phone storage full?'); } }
+function mergeExternal() {
+  let cur; try { cur = localStorage.getItem(KEY); } catch (e) { return; }
+  if (!cur || cur === lastRaw) return;
+  let ext, base; try { ext = JSON.parse(cur); base = lastRaw ? JSON.parse(lastRaw) : { transactions: [] }; } catch (e) { return; }
+  if (!ext || !Array.isArray(ext.transactions)) return;
+  const inBase = new Set((base.transactions || []).map(t => t.id)), mine = new Set(S.transactions.map(t => t.id));
+  for (const t of ext.transactions) if (!inBase.has(t.id) && !mine.has(t.id)) S.transactions.push(t);
+  if (ext.merchantMap) for (const k in ext.merchantMap) if (!(k in S.merchantMap)) S.merchantMap[k] = ext.merchantMap[k];
+}
+function save() { mergeExternal(); try { const raw = JSON.stringify(S); localStorage.setItem(KEY, raw); lastRaw = raw; storageOK = true; } catch (e) { storageOK = false; toast('Could not save. Is your phone storage full?'); } }
+/* Saat Penny dibuka lagi (tab kembali aktif), baca ulang data supaya catatan dari roundapp langsung terlihat. */
+function refreshFromStorage() {
+  let cur; try { cur = localStorage.getItem(KEY); } catch (e) { return; }
+  if (!cur || cur === lastRaw) return;
+  if ($('#sheet') && $('#sheet').classList.contains('on')) { mergeExternal(); render(); return; }
+  S = load(); render();
+}
 function commit() { save(); render(); }
 
 const acc = id => S.accounts.find(a => a.id === id);
@@ -1232,6 +1252,9 @@ function fetchRate(force) {
 /* ---------- mulai ---------- */
 window.addEventListener('hashchange', e => { selCard = null; try { const o = new URL(e.oldURL).hash.replace('#', ''); if (VIEWS.includes(o)) prevView = o; } catch (x) {} if (importFromHash()) { render(); return; } closeSheet(); render(); window.scrollTo(0, 0); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshFromStorage(); });
+window.addEventListener('pageshow', e => { if (e.persisted) refreshFromStorage(); });
+window.addEventListener('storage', e => { if (e.key === KEY) refreshFromStorage(); });
 S = load();
 curMonth = periodOf(today());
 migrateAssets();
