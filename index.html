@@ -259,6 +259,32 @@ body.embed .app{padding-top:16px}
 .row:disabled{opacity:1}
 .menu .row svg{width:22px;height:22px;color:var(--soft);flex:none}
 .menu .row .go{color:var(--muted)}
+/* layar lebar (Mac/iPad) */
+@media (min-width:760px){
+  .app{max-width:1160px;padding:30px 40px 56px;display:grid;grid-template-columns:minmax(0,480px) minmax(0,1fr);gap:20px 32px;align-content:start;align-items:start}
+  body.embed .app{padding-top:30px}
+  .app>*{grid-column:1/-1}.app>.dl{grid-column:1}.app>.dr{grid-column:2}
+  .dc{display:flex;flex-direction:column;gap:16px;min-width:0}
+  .app.one>:not(header){width:100%;max-width:760px}
+  .app>.rapill{display:none}
+  .app>.top{min-height:60px;padding-top:0;padding-right:530px}
+  .top h1{font-size:38px}
+  nav.tabs{position:absolute;top:32px;bottom:auto;left:auto;right:max(40px,calc((100% - 1160px)/2 + 40px))}
+  nav.tabs .in{max-width:none;margin:0;height:56px;border-radius:28px;padding:5px;gap:2px}
+  nav.tabs a{width:auto;height:44px;border-radius:22px;padding:0 16px;font-size:14px;font-weight:600}
+  nav.tabs a svg,nav.tabs .add{display:none}
+  nav.tabs a::after{content:attr(data-l)}
+  nav.tabs a[aria-current="page"]{background:var(--gold);color:#0C0D10}
+  .sheet{bottom:auto;top:50%;left:50%;right:auto;width:480px;margin:0;border:1px solid var(--line);border-radius:24px;transform:translate(-50%,-46%);opacity:0;visibility:hidden;transition:opacity .2s,transform .2s,visibility .2s}
+  .sheet.on{transform:translate(-50%,-50%);opacity:1;visibility:visible}
+  .toast{bottom:32px}
+  .feat{max-width:420px}
+}
+@media (min-width:760px) and (max-width:1040px){
+  .app{grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}
+  .app>.top{padding-right:480px}
+  nav.tabs a{padding:0 12px;font-size:13px}
+}
 @keyframes cuki-calm{0%,100%{transform:translateY(0)}50%{transform:translateY(-2px)}}
 @keyframes cuki-sigh{0%,100%{transform:translateY(0) rotate(0)}50%{transform:translateY(1px) rotate(-2deg)}}
 .cuki-calm{animation:cuki-calm 4s ease-in-out infinite}
@@ -269,11 +295,11 @@ body.embed .app{padding-top:16px}
 <body>
 <main class="app" id="main" aria-live="polite"></main>
 <nav class="tabs" aria-label="Main navigation"><div class="in">
-  <a href="#beranda" data-v="beranda" aria-label="Wallet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h12v4"/><path d="M3 7v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2z"/><circle cx="16" cy="14.5" r="1.2"/></svg></a>
-  <a href="#budget" data-v="budget" aria-label="Budget"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8"/><path d="M9 3v3c-2.5 1-4 2.8-4 5.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7.5c0-2.7-1.5-4.5-4-5.5V3"/><path d="M5 14h14"/></svg></a>
-  <a href="#" data-act="tx-new" aria-label="New transaction"><span class="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></a>
-  <a href="#aset" data-v="aset" aria-label="Investments"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></a>
-  <a href="#lainnya" data-v="lainnya" aria-label="More"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></a>
+  <a href="#beranda" data-v="beranda" aria-label="Wallet" data-l="Wallet"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h12v4"/><path d="M3 7v11a2 2 0 0 0 2 2h15V9H5a2 2 0 0 1-2-2z"/><circle cx="16" cy="14.5" r="1.2"/></svg></a>
+  <a href="#budget" data-v="budget" aria-label="Budget" data-l="Budget"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3h8"/><path d="M9 3v3c-2.5 1-4 2.8-4 5.5V19a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7.5c0-2.7-1.5-4.5-4-5.5V3"/><path d="M5 14h14"/></svg></a>
+  <a href="#" data-act="tx-new" aria-label="New transaction" data-l="New transaction"><span class="add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span></a>
+  <a href="#aset" data-v="aset" aria-label="Investments" data-l="Investments"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg></a>
+  <a href="#lainnya" data-v="lainnya" aria-label="More" data-l="More"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/></svg></a>
 </div></nav>
 <div class="backdrop" id="backdrop" data-act="close"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>

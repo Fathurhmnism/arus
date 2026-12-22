@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 const KEY = 'arus.v2';
-const VERSION = '2.6.3';
+const VERSION = '2.7.0';
 /* Mode tersemat: Penny dibuka di dalam roundapp (iframe, alamat sama). */
 const EMBED = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch (e) { return false; } })();
 function toRoundapp() { try { window.parent.postMessage({ type: 'roundapp:back' }, location.origin); } catch (e) { /* abaikan */ } }
@@ -77,7 +77,7 @@ const live = () => S.accounts.filter(a => a.kind !== 'tunai');
 
 function freshState() {
   return {
-    v: 2, name: 'Fathur', setupDone: false,
+    v: 2, name: '', setupDone: false,
     accounts: DEFAULT_ACCS.map(([name, kind, cur], i) => ({ id: 'a' + i, name, kind, currency: cur || 'IDR', initial: 0, initialCost: 0, valuation: null })).filter(a => a.kind !== 'tunai'),
     categories: DEFAULT_CATS.map(([name, kind, kw], i) => ({ id: 'c' + i, name, kind, kw })),
     transactions: [], inbox: [], merchantMap: {}, budget: 0, lastAccount: 'a6',
@@ -342,7 +342,7 @@ function txRow(t, withDate) {
 const sortTx = list => list.slice().sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || '')) || (b.created || 0) - (a.created || 0));
 
 function vOnboarding() {
-  return `<div class="onb">${header('Hello, ' + S.name, 'Welcome to Penny')}
+  return `<div class="onb">${header(S.name ? 'Hello, ' + S.name : 'Hello', 'Welcome to Penny')}
   <div class="hero"><div class="who">${cuki('aman')}<div class="bubble">I'm Cuki, your wallet's assistant. Two things to start; the rest can wait.</div></div></div>
   <div class="box pad form">
     <label for="ob-name">What should I call you?<input id="ob-name" value="${esc(S.name)}" maxlength="20"></label>
@@ -1032,10 +1032,23 @@ function debtTx(d, amount, accountId, dirIn, date) {
 
 const ROOT_VIEWS = ['onboarding', 'beranda', 'budget', 'aset', 'lainnya'];
 const RA_PILL = `<button class="rapill" data-act="roundapp" aria-label="Back to roundapp"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>roundapp</span></button>`;
+/* layar lebar (Mac/iPad): isi dibagi dua kolom; HP tidak berubah */
+const WIDE = window.matchMedia('(min-width:760px)');
+function wide(right) {
+  const m = $('#main'); m.classList.toggle('one', !right);
+  if (!WIDE.matches || !right) return;
+  const l = document.createElement('div'), r = document.createElement('div'); l.className = 'dc dl'; r.className = 'dc dr';
+  [...m.children].forEach(e => { if (e.matches('header,.rapill,.back')) return; (e.matches(right) ? r : l).append(e); });
+  m.append(l, r);
+}
+WIDE.addEventListener('change', () => render());
+
 function render() {
   const v = S.setupDone ? view() : 'onboarding';
   const fn = { onboarding: vOnboarding, beranda: vBeranda, kotak: vKotak, riwayat: vRiwayat, aset: vAset, budget: vBudget, pengaturan: vPengaturan, lainnya: vLainnya, akun: vAkun, wishlist: vWishlist, debts: vDebts, shopping: vShopping }[v];
   $('#main').innerHTML = (EMBED && ROOT_VIEWS.includes(v) ? RA_PILL : '') + fn();
+  if (v === 'budget') { const secs = document.querySelectorAll('#main>.sec'), at = secs[secs.length > 1 ? 1 : 0]; for (let e = at; e; e = e.nextElementSibling) e.classList.add('rt'); }
+  wide({ beranda: '#rest', budget: '.rt' }[v]);
   if (v === 'beranda') layoutWallet(false);
   const navV = ['kotak', 'riwayat', 'pengaturan', 'akun'].includes(v) ? 'lainnya' : ['wishlist', 'debts', 'shopping'].includes(v) ? 'beranda' : v;
   document.querySelectorAll('nav.tabs a[data-v]').forEach(a => a.dataset.v === navV ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
