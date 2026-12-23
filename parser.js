@@ -17,7 +17,18 @@ var ArusParser = (function () {
   var OUT = ['pembayaran', 'bayar', 'dibayar', 'membayar', 'transfer ke', 'transfer keluar', 'kirim', 'dikirim', 'mengirim',
     'tarik tunai', 'penarikan', 'debit', 'pembelian', 'membeli', 'belanja', 'keluar', 'qris', 'payment', 'paid', 'sent',
     'transaksi berhasil', 'transaksi sukses', 'berhasil transfer', 'melakukan transfer', 'melakukan pembayaran',
-    'transfer real', 'realtime transfer', 'transfer senilai', 'transfer sebesar', 'kamu transfer', 'anda transfer'];
+    'transfer dari rekening', 'transferred to', 'you paid', 'you sent', 'transfer real', 'realtime transfer', 'transfer senilai', 'transfer sebesar', 'kamu transfer', 'anda transfer'];
+
+  /* Saringan. Urutannya: transaksi gagal/menunggu -> promo/info -> nominal -> arah.
+     Yang bernominal tetapi arahnya tidak terbaca tetap masuk Inbox untuk dicek, tidak dibuang diam-diam. */
+  var FAILED = /\b(gagal|failed|ditolak|declined|dibatalkan|cancell?ed|kedaluwarsa|kadaluarsa|expired|tidak berhasil|belum berhasil|insufficient|tidak (?:men)?cukup|unsuccessful)\b/;
+  var REFUND = /\b(refund|refunded|dikembalikan|pengembalian)\b/;
+  var WAITING = /menunggu pembayaran|waiting for payment|selesaikan pembayaran|segera bayar|bayar sebelum|pay before|tagihan (?:kamu|anda) (?:akan|sudah terbit)/;
+  var PROMO = /flash ?(?:deal|sale)|\bmulai (?:dari )?rp|\bpromo\b|\bvoucher\b|\bdiskon\b|\bdiscount\b|berhadiah|menangkan|\breward\b|\bbonus\b|\bekstra\b|\bcashback (?:s\.?d\.?|hingga|setara|\d+ ?%)|\bnikmati\b|\bdapatkan\b|\braih\b|\bcobain\b|\bcek sekarang\b|\byuk+\b|\bburuan\b|\bajak (?:teman|lebih)|\bpesan lewat\b|dengan pesan\b|\bliburan\b|click to buy|\bup to\b|\bs\.d\.|\bhingga\b/;
+  /* Kalimat yang hanya dipakai bank untuk transaksi yang sudah terjadi. */
+  var DONE = /\b(berhasil|sukses|successful(?:ly)?|completed|diterima|menerima|received|refunded|dikembalikan)\b|masuk ke rekening|kamu (?:baru|telah|bayar|transfer|kirim|menerima)|anda (?:telah|menerima)|you(?:'ve| have) (?:made|paid|sent|received)|you (?:paid|sent|received)/;
+  /* Kode bank di nomor referensi BI-FAST/online: asal uang. */
+  var BIC = { BRINIDJA: 'BRI', BMRIIDJA: 'Mandiri', CENAIDJA: 'BCA', JAGBIDJA: 'Jago' };
 
   function lower(s) { return String(s || '').toLowerCase(); }
   function has(t, list) { for (var i = 0; i < list.length; i++) if (t.indexOf(list[i]) >= 0) return list[i]; return null; }
@@ -39,7 +50,10 @@ var ArusParser = (function () {
       var before = lower(text.slice(Math.max(0, m.index - 22), m.index));
       var n = parseNumber(m[2]);
       if (isNaN(n) || n <= 0) continue;
-      if (/saldo|sisa|balance|limit|total saldo|min\.|minimal|maks/.test(before)) continue;
+      /* "Saldo Rp..." = sisa saldo, tetapi "transfer saldo senilai Rp..." = nominal transaksi. */
+      if (/saldo|sisa|balance|limit|min\.|minimal|maks/.test(before) && !/saldo (?:senilai|sebesar|sejumlah) $/.test(before)) continue;
+      var unit = /^\s*(ribu|rb|juta|jt)\b/i.exec(text.slice(m.index + m[0].length));
+      if (unit) n *= /^r/i.test(unit[1]) ? 1e3 : 1e6;
       best = Math.round(n);
       break;
     }
@@ -69,6 +83,22 @@ var ArusParser = (function () {
     return m ? cleanMerchant(m[1]) : null;
   }
 
+  /* "KET.:KODE123_0001_Kantor Contoh_2" -> "Kantor Contoh" */
+  function ketMerchant(text) {
+    var m = /\bket\.?\s*:\s*([^\n]{2,80})/i.exec(text); if (!m) return null;
+    var w = m[1].split(/[_|]/).filter(function (x) { return /[A-Za-z]{3}/.test(x) && !/\d{4}/.test(x); });
+    return w.length ? cleanMerchant(w.join(' ')) : null;
+  }
+  /* Akun asal/tujuan yang disebut notifikasi. sure=false: hanya tahu banknya, belum tentu rekening sendiri. */
+  function counterpart(app, text, direction) {
+    if (direction !== 'in') return null;
+    var m = /top ?-?up (?:via|dari|from|melalui) (bri|brimo|mandiri|livin|bca|mybca|jago|seabank)\b/i.exec(text);
+    if (m) return { name: appAlias(m[1]), sure: true };
+    m = /\d{8}([A-Z]{8})\d/.exec(text);
+    if (m && BIC[m[1]] && BIC[m[1]] !== app) return { name: BIC[m[1]], sure: false };
+    return null;
+  }
+
   /* entry: {app, title, body, time} -> hasil analisis */
   function parse(entry) {
     var app = lower(entry.app).trim();
@@ -78,18 +108,27 @@ var ArusParser = (function () {
 
     if (has(app, IGNORE_APPS)) { res.skip = true; res.reason = 'Notifikasi investasi (nilai diperbarui manual)'; return res; }
     res.amount = findAmount(text);
-    var nonTx = has(t, NON_TX);
-    if (!res.amount) { res.skip = true; res.reason = nonTx ? 'Bukan transaksi (' + nonTx.trim() + ')' : 'Tidak ada nominal'; return res; }
-    if (nonTx && !has(t, ['berhasil', 'sukses', 'diterima'])) { res.skip = true; res.reason = 'Sepertinya promo/info (' + nonTx.trim() + ')'; return res; }
+    var nonTx = has(t, NON_TX), done = DONE.test(t), promo = PROMO.exec(t);
+    function skip(why) { res.skip = true; res.reason = why; return res; }
+    if (FAILED.test(t) && !REFUND.test(t)) return skip('Transaksi gagal');
+    if (WAITING.test(t)) return skip('Belum dibayar');
+    if (!res.amount) return skip(nonTx ? 'Bukan transaksi (' + nonTx.trim() + ')' : 'Tidak ada nominal');
+    if (!done && (nonTx || promo)) return skip('Sepertinya promo/info (' + (nonTx || promo[0]).trim() + ')');
 
     var isWallet = has(app, EWALLETS);
     var topup = has(t, TOPUP);
-    if (has(t, IN_STRONG)) res.direction = 'in';
+    if (has(t, IN_STRONG) || /\bdana (?:rp|idr)[\s\d.,]+ masuk\b|masuk ke rekening/.test(t)) res.direction = 'in';
+    else if (/transfer dari .{1,40}(?:rekening )?tujuan/.test(t)) res.direction = 'out';
     else if (topup) { res.direction = isWallet && !/top ?up ke|isi saldo ke/.test(t) ? 'in' : 'out'; res.kind = 'topup'; }
     else if (has(t, OUT)) res.direction = 'out';
     if (/transfer/.test(t)) res.kind = res.kind || 'transfer';
 
-    res.merchant = findMerchant(text, res.direction);
+    var cp = counterpart(entry.app, text, res.direction);
+    if (cp) { res.from = cp.name; res.fromSure = cp.sure; res.kind = res.kind || 'transfer'; }
+    var brand = /\bpembelian online (brizzi)\b|\bpembayaran (shopeepay|shopee|gopay|dana|ovo) kamu\b/i.exec(text);
+    res.merchant = ketMerchant(text) || (brand && titleCase(brand[1] || brand[2])) || findMerchant(text, res.direction);
+    if (/^rekening\b/i.test(res.merchant || '')) res.merchant = null;
+    if (/^shopeepay$/i.test(res.merchant || '')) res.merchant = 'ShopeePay';
     res.confidence = (res.amount ? 0.4 : 0) + (res.direction ? 0.4 : 0) + (res.merchant ? 0.2 : 0);
     return res;
   }
@@ -120,7 +159,7 @@ var ArusParser = (function () {
       if (!/\d{1,2}[:.]\d{2}/.test(e.time)) {
         var dt = /(\d{1,2}\s+[A-Za-z]{3,9}\.?\s+\d{4}|\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{2,4})[ ,]*(?:pukul|jam|at)?\s*(\d{1,2}[:.]\d{2})/i.exec(e.title + ' ' + e.body);
         if (dt) e.time = dt[1] + ' ' + dt[2];
-        else if (e.time) e.time = e.time + ' ' + (function (n) { return ('0' + n.getHours()).slice(-2) + ':' + ('0' + n.getMinutes()).slice(-2); })(new Date());
+        else { e.noTime = true; if (e.time) e.time += ' 12:00'; } /* iOS hanya memberi tanggal: jangan pakai jam Sync, supaya notifikasi yang sama selalu dikenali */
       }
       out.push(e);
     });
@@ -153,6 +192,6 @@ var ArusParser = (function () {
     return isNaN(d) ? new Date() : d;
   }
 
-  return { parse: parse, parseNumber: parseNumber, parseInboxText: parseInboxText, parseTime: parseTime };
+  return { PV: 2, parse: parse, parseNumber: parseNumber, parseInboxText: parseInboxText, parseTime: parseTime };
 })();
 if (typeof module !== 'undefined') module.exports = ArusParser;

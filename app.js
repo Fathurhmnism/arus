@@ -3,7 +3,7 @@
 (function () {
 'use strict';
 const KEY = 'arus.v2';
-const VERSION = '2.7.0';
+const VERSION = '2.8.0';
 /* Mode tersemat: Penny dibuka di dalam roundapp (iframe, alamat sama). */
 const EMBED = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch (e) { return false; } })();
 function toRoundapp() { try { window.parent.postMessage({ type: 'roundapp:back' }, location.origin); } catch (e) { /* abaikan */ } }
@@ -202,29 +202,63 @@ function matchAccount(app) {
 /* Kunci unik tiap notifikasi. Disimpan di S.seen supaya file kotak-masuk yang disinkron berulang kali
    (atau item yang sudah di-Dismiss) tidak masuk lagi ke Inbox. */
 function seenKey(e, at) { return [norm(e.app), norm(e.title), norm(e.body), isNaN(at) ? '' : Math.floor(at / 60000)].join('|'); }
+/* Notifikasi tanpa jam dikenali dari tanggal + urutan kemunculannya di file (file hanya bertambah di belakang). */
+function dayKey(e, at, n) { return [norm(e.app), norm(e.title), norm(e.body), 'd' + dstr(at), n].join('|'); }
+function rawOf(x, at) { return x.app + '|' + x.title + '|' + x.body + '|' + dstr(at); }
+function makeItem(id, e, at, noTime) {
+  const p = ArusParser.parse(e);
+  const item = { id, at: at.toISOString(), app: e.app, title: e.title, body: e.body, p, pv: ArusParser.PV, accountId: matchAccount(e.app), status: p.skip ? 'skipped' : 'pending', ui: {} };
+  if (noTime) item.noTime = true;
+  if (p.skip) return item;
+  item.ui.type = p.direction === 'in' ? 'income' : p.direction === 'out' ? 'expense' : null;
+  const from = p.from && matchAccount(p.from);
+  /* "Pemindahan Dana", "Sumber Dana", "Dana masuk" dst. bukan akun DANA. */
+  const txt = norm(e.title + ' ' + e.body).replace(/\b(pemindahan|sumber|transfer|kirim|penerimaan|tarik|penarikan|pengembalian) dana\b|\bdana (masuk|keluar|diterima|dikembalikan|telah|rp)\b/g, ' ');
+  const own = S.accounts.find(a => a.id !== item.accountId && new RegExp('\\b' + norm(a.name) + '\\b').test(txt));
+  if (from && from !== item.accountId) { item.ui.type = 'transfer'; item.ui.toId = from; if (!p.fromSure) item.ui.check = true; }
+  else if (own && (p.kind === 'topup' || p.kind === 'transfer') && p.direction === 'out') { item.ui.type = 'transfer'; item.ui.toId = own.id; }
+  if (item.ui.type === 'expense' || item.ui.type === 'income') item.ui.catId = (suggestCats(p.merchant, e.title + ' ' + e.body, item.ui.type)[0]);
+  return item;
+}
+/* Item yang dibaca parser versi lama dibaca ulang sekali. Yang sudah diubah tangan ("It's a transaction") dibiarkan. */
+function reparseInbox() {
+  let n = 0;
+  S.inbox = S.inbox.map(it => {
+    if (it.pv === ArusParser.PV || it.pairId || (it.status === 'pending' && it.p && it.p.reason)) return it;
+    n++;
+    const noTime = it.noTime || !/\d{1,2}[:.]\d{2}/.test((it.title + ' ' + it.body).replace(/(rp|idr)\s*[\d.,]+/gi, ' '));
+    const at = new Date(it.at); if (noTime) at.setHours(12, 0, 0, 0);
+    return makeItem(it.id, it, at, noTime);
+  });
+  if (n) { pairTransfers(); markDups(); save(); }
+  return n;
+}
 function ingest(entries) {
   let added = 0, skipped = 0, repeat = 0;
   if (!Array.isArray(S.seen)) S.seen = [];
-  const seen = new Set(S.seen);
+  const seen = new Set(S.seen), nth = {};
   for (const e of entries) {
     const at = ArusParser.parseTime(e.time);
-    const key = seenKey(e, at);
-    if (seen.has(key)) { repeat++; continue; }
-    seen.add(key); S.seen.push(key);
-    const dup = S.inbox.concat([]).find(x => x.app === e.app && x.body === e.body && x.title === e.title && Math.abs(new Date(x.at) - at) < 180000);
-    const dupTx = S.transactions.find(x => x.rawKey && x.rawKey === (e.app + '|' + e.title + '|' + e.body + '|' + dstr(at)));
-    if (dup || dupTx) continue;
-    const p = ArusParser.parse(e);
-    const item = { id: uid(), at: at.toISOString(), app: e.app, title: e.title, body: e.body, p, accountId: matchAccount(e.app), status: p.skip ? 'skipped' : 'pending', ui: {} };
-    if (!p.skip) {
-      item.ui.type = p.direction === 'in' ? 'income' : p.direction === 'out' ? 'expense' : null;
-      /* "Pemindahan Dana", "Sumber Dana", "Dana masuk" dst. bukan akun DANA. */
-      const txt = norm(e.title + ' ' + e.body).replace(/\b(pemindahan|sumber|transfer|kirim|penerimaan|tarik|penarikan|pengembalian) dana\b|\bdana (masuk|keluar|diterima|dikembalikan|telah)\b/g, ' ');
-      const own = S.accounts.find(a => a.id !== item.accountId && new RegExp('\\b' + norm(a.name) + '\\b').test(txt));
-      if (own && (p.kind === 'topup' || p.kind === 'transfer') && p.direction === 'out') { item.ui.type = 'transfer'; item.ui.toId = own.id; }
-      if (item.ui.type === 'expense' || item.ui.type === 'income') item.ui.catId = (suggestCats(p.merchant, e.title + ' ' + e.body, item.ui.type)[0]);
-      added++;
-    } else skipped++;
+    let key;
+    if (e.noTime) {
+      const base = dayKey(e, at, ''), n = nth[base] = (nth[base] || 0) + 1;
+      key = base + n;
+      /* Kunci versi lama memakai menit saat Sync. Kalau ada untuk hari itu, notifikasi ini sudah pernah masuk. */
+      const pre = [norm(e.app), norm(e.title), norm(e.body), ''].join('|');
+      const old = !seen.has(key) && S.seen.some(k => k.startsWith(pre) && /^\d+$/.test(k.slice(pre.length)) && dstr(new Date(+k.slice(pre.length) * 60000)) === dstr(at));
+      if (seen.has(key) || old) { repeat++; if (old) { seen.add(key); S.seen.push(key); } continue; }
+      seen.add(key); S.seen.push(key);
+      const raw = rawOf(e, at);
+      if (n <= S.transactions.filter(x => x.rawKey === raw).length + S.inbox.filter(x => rawOf(x, new Date(x.at)) === raw).length) continue;
+    } else {
+      key = seenKey(e, at);
+      if (seen.has(key)) { repeat++; continue; }
+      seen.add(key); S.seen.push(key);
+      const dup = S.inbox.find(x => x.app === e.app && x.body === e.body && x.title === e.title && Math.abs(new Date(x.at) - at) < 180000);
+      if (dup || S.transactions.find(x => x.rawKey && x.rawKey === rawOf(e, at))) continue;
+    }
+    const item = makeItem(uid(), e, at, e.noTime);
+    if (item.status === 'pending') added++; else skipped++;
     S.inbox.push(item);
   }
   pairTransfers();
@@ -268,7 +302,7 @@ function pairTransfers() {
   const pend = S.inbox.filter(x => x.status === 'pending' && !x.pairId && x.p && x.p.amount);
   for (const a of pend) {
     if (a.pairId || a.p.direction !== 'out') continue;
-    const b = pend.find(y => !y.pairId && y !== a && y.p.direction === 'in' && y.p.amount === a.p.amount && y.accountId && y.accountId !== a.accountId && Math.abs(new Date(y.at) - new Date(a.at)) <= 3600000);
+    const b = pend.find(y => !y.pairId && y !== a && y.p.direction === 'in' && y.p.amount === a.p.amount && y.accountId && y.accountId !== a.accountId && (a.noTime || y.noTime ? dstr(new Date(y.at)) === dstr(new Date(a.at)) : Math.abs(new Date(y.at) - new Date(a.at)) <= 3600000));
     if (b) { a.pairId = b.id; b.pairId = a.id; }
   }
 }
@@ -285,10 +319,12 @@ function importFromHash() {
   if (txt) importInboxText(txt);
   return true;
 }
+/* Untuk transfer dari notifikasi "uang masuk", akun yang dipilih (ui.toId) adalah ASAL uangnya. */
+function inboxLegs(it) { const inn = it.p.direction === 'in'; return inn ? { from: it.ui.toId, to: it.accountId } : { from: it.accountId, to: it.ui.toId }; }
 function saveInboxItem(it) {
   const at = new Date(it.at), ty = it.ui.type;
   const t = { id: uid(), date: dstr(at), time: tstr(at), type: ty, amount: it.p.amount, accountId: it.accountId, merchant: it.p.merchant || '', note: '', source: 'notif', rawKey: it.app + '|' + it.title + '|' + it.body + '|' + dstr(at) };
-  if (ty === 'transfer') t.toId = it.ui.toId; else { t.categoryId = it.ui.catId; learn(t.merchant, t.categoryId); }
+  if (ty === 'transfer') { const l = inboxLegs(it); t.accountId = l.from; t.toId = l.to; } else { t.categoryId = it.ui.catId; learn(t.merchant, t.categoryId); }
   S.transactions.push(t);
   S.inbox = S.inbox.filter(x => x.id !== it.id);
   return t;
@@ -325,6 +361,8 @@ function reasonEn(r) {
   if (!r) return 'Not a transaction';
   if (/^Notifikasi investasi/.test(r)) return 'Investment notification (values are updated manually)';
   if (/^Bukan transaksi/.test(r)) return 'Not a transaction' + r.replace(/^Bukan transaksi/, '');
+  if (/^Transaksi gagal/.test(r)) return 'Failed transaction';
+  if (/^Belum dibayar/.test(r)) return 'Not paid yet';
   if (/^Tidak ada nominal/.test(r)) return 'No amount found';
   if (/^Sepertinya promo\/info/.test(r)) return 'Looks like a promo or info' + r.replace(/^Sepertinya promo\/info/, '');
   return r;
@@ -432,7 +470,7 @@ function vKotak() {
   const skipped = S.inbox.filter(x => x.status === 'skipped');
   markDups();
   const dups = pend.filter(x => x._dupOf);
-  const ready = pend.filter(x => !x.pairId && !x._dupOf && itemReady(x));
+  const ready = pend.filter(x => !x.pairId && !x._dupOf && !x.ui.check && itemReady(x));
   let h = header('Inbox', pend.length ? pend.length + ' to review' : 'All clear', `<button class="pill" data-act="sync-notif">Sync</button> <button class="pill" data-act="paste-notif">+ Paste</button>`, true);
   h += `<p class="note" style="margin:-4px 2px 12px">Tap <b>Sync</b>, then pick <b>kotak-masuk.txt</b> (On My iPhone › Arus) to pull in new bank and e-wallet notifications. Already-synced ones are skipped.</p>`;
   if (dups.length) h += `<div class="box pad"><b>${dups.length} look${dups.length > 1 ? '' : 's'} already recorded</b><p class="note">Same amount and account as a transaction you logged by hand on the same day. They're marked below and left out of "Save all".</p><button class="btn sm" data-act="inbox-dismiss-dups">Dismiss all ${dups.length} duplicates</button></div>`;
@@ -464,9 +502,10 @@ function inboxCard(it) {
   else if (ty) { const sug = suggestCats(it.p.merchant, it.title + ' ' + it.body, ty).slice(0, 7);
     body += `<div class="cats">${sug.map(id => `<button data-act="ib-cat" data-id="${it.id}" data-v="${id}" aria-pressed="${it.ui.catId === id}">${esc(cat(id).name)}</button>`).join('')}</div>`; }
   const sign = ty === 'income' ? '+' : ty === 'expense' ? '−' : '';
-  return `<div class="box pad inbox-card"><div class="h"><div><span class="tag">${esc(a ? a.name : it.app || '?')}</span> <span class="note">${dateLabel(dstr(time))} ${tstr(time)}</span></div><span class="amt num ${ty === 'income' ? 'plus' : ''}">${it.p.amount ? sign + nf.format(it.p.amount) : '?'}</span></div>
-  <b>${esc(it.p.merchant || 'Merchant not recognized')}</b>
+  return `<div class="box pad inbox-card"><div class="h"><div><span class="tag">${esc(a ? a.name : it.app || '?')}</span> <span class="note">${dateLabel(dstr(time))}${it.noTime ? '' : ' ' + tstr(time)}</span></div><span class="amt num ${ty === 'income' ? 'plus' : ''}">${it.p.amount ? sign + nf.format(it.p.amount) : '?'}</span></div>
+  <b>${esc(ty === 'transfer' && acc(it.ui.toId) && a ? acc(inboxLegs(it).from).name + ' → ' + acc(inboxLegs(it).to).name : it.p.merchant || 'Merchant not recognized')}</b>
   ${it._dupOf && txById(it._dupOf) ? `<p class="note" style="color:#E2C68E">Looks already recorded: ${esc(txLabel(txById(it._dupOf)))}. Dismiss it if that's the same one.</p>` : ''}
+  ${it.ui.check ? `<p class="note" style="color:#E2C68E">Sent from ${esc(it.p.from)}. Save it if that's your own account. If someone else sent it, choose Income.</p>` : ''}
   <div class="seg">${seg}</div>${body}
   <details><summary class="note">Original notification text</summary><div class="raw">${esc([it.title, it.body].filter(Boolean).join('\n'))}</div></details>
   <div class="btnrow"><button class="btn sm" data-act="ib-skip" data-id="${it.id}">Dismiss</button><button class="btn sm" data-act="ib-edit" data-id="${it.id}">Edit</button><button class="btn sm pri" data-act="ib-save" data-id="${it.id}" ${itemReady(it) ? '' : 'disabled'}>Save</button></div></div>`;
@@ -1277,14 +1316,14 @@ document.addEventListener('click', ev => {
     case 'rate-save': S.rate = { usdIdr: parseAmt($('#r-val').value) || S.rate.usdIdr, date: new Date().toISOString(), auto: false }; closeSheet(); commit(); break;
     case 'rate-auto': S.rate.auto = true; S.rate.date = null; closeSheet(); fetchRate(true); break;
     /* kotak masuk */
-    case 'ib-type': if (it) { it.ui.type = el.dataset.v; if (it.ui.type !== 'transfer') it.ui.catId = suggestCats(it.p.merchant, it.title + ' ' + it.body, it.ui.type)[0]; save(); render(); } break;
+    case 'ib-type': if (it) { it.ui.type = el.dataset.v; delete it.ui.check; if (it.ui.type !== 'transfer') it.ui.catId = suggestCats(it.p.merchant, it.title + ' ' + it.body, it.ui.type)[0]; save(); render(); } break;
     case 'ib-cat': if (it) { it.ui.catId = el.dataset.v; save(); render(); } break;
-    case 'ib-to': if (it) { it.ui.toId = el.dataset.v; save(); render(); } break;
+    case 'ib-to': if (it) { it.ui.toId = el.dataset.v; delete it.ui.check; save(); render(); } break;
     case 'ib-save': if (it && itemReady(it)) { const t = saveInboxItem(it); commit(); toast(saveToast(t, daily().mood)); } break;
     case 'ib-skip': if (it) { S.inbox = S.inbox.filter(x => x.id !== id); commit(); toast('Dismissed.'); } break;
-    case 'ib-edit': if (it) { const at = new Date(it.at); D = { type: it.ui.type || 'expense', amount: it.p.amount || 0, date: dstr(at), time: tstr(at), accountId: it.accountId || (live()[0] || {}).id, toId: it.ui.toId, categoryId: it.ui.catId, merchant: it.p.merchant || '', note: '', source: 'notif', fromInbox: it.id, rawKey: it.app + '|' + it.title + '|' + it.body + '|' + dstr(at) }; renderTxForm(); } break;
+    case 'ib-edit': if (it) { const at = new Date(it.at); D = { type: it.ui.type || 'expense', amount: it.p.amount || 0, date: dstr(at), time: tstr(at), accountId: it.accountId || (live()[0] || {}).id, toId: it.ui.toId, ...(it.ui.type === 'transfer' && it.p.direction === 'in' ? { accountId: it.ui.toId, toId: it.accountId } : {}), categoryId: it.ui.catId, merchant: it.p.merchant || '', note: '', source: 'notif', fromInbox: it.id, rawKey: it.app + '|' + it.title + '|' + it.body + '|' + dstr(at) }; renderTxForm(); } break;
     case 'inbox-dismiss-dups': { markDups(); const n = S.inbox.filter(x => x.status === 'pending' && x._dupOf).length; S.inbox = S.inbox.filter(x => !(x.status === 'pending' && x._dupOf)); commit(); toast(`${n} duplicate${n > 1 ? 's' : ''} dismissed.`); break; }
-    case 'inbox-save-all': { markDups(); const ready = S.inbox.filter(x => x.status === 'pending' && !x.pairId && !x._dupOf && itemReady(x)); ready.forEach(saveInboxItem); commit(); toast(`${ready.length} transactions recorded at once.`); break; }
+    case 'inbox-save-all': { markDups(); const ready = S.inbox.filter(x => x.status === 'pending' && !x.pairId && !x._dupOf && !x.ui.check && itemReady(x)); ready.forEach(saveInboxItem); commit(); toast(`${ready.length} transactions recorded at once.`); break; }
     case 'unpair': if (it) { const mate = S.inbox.find(x => x.id === it.pairId); delete it.pairId; if (mate) delete mate.pairId; save(); render(); } break;
     case 'pair-save': if (it) { const mate = S.inbox.find(x => x.id === it.pairId); const at = new Date(it.at);
       const t = { id: uid(), date: dstr(at), time: tstr(at), type: 'transfer', amount: it.p.amount, accountId: it.accountId, toId: mate.accountId, note: '', source: 'notif', rawKey: it.app + '|' + it.title + '|' + it.body + '|' + dstr(at) };
@@ -1344,6 +1383,7 @@ curMonth = periodOf(today());
 migrateAssets();
 migrateLang();
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+reparseInbox();
 importFromHash();
 render();
 fetchRate(false);
